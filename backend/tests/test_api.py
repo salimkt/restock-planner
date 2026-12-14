@@ -352,3 +352,13 @@ def test_xlsx_export_guards_formulas():
     )
     ws = load_workbook(io.BytesIO(body))["Plan"]
     assert ws["A2"].value == "'=HYPERLINK(1)"
+
+
+def test_blank_database_env_falls_back_to_sqlite(monkeypatch):
+    from app.config import Settings
+
+    monkeypatch.setenv("DATABASE_URL", "  ")
+    monkeypatch.setenv("MIGRATION_DATABASE_URL", "")
+    s = Settings(_env_file=None)
+    assert s.database_url.startswith("sqlite:///")
+    assert s.migration_database_url is None

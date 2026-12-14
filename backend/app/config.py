@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 VERSION = "0.1.0"
@@ -37,6 +37,17 @@ class Settings(BaseSettings):
     rate_upload_per_minute: int = 20
     log_level: str = "INFO"
     db_pool_size: int = Field(default=5, ge=1, le=50)
+
+    @field_validator("database_url", mode="before")
+    @classmethod
+    def _blank_database_url(cls, v: object) -> object:
+        # An env var that exists but is empty (e.g. an unset Render secret) means "use the local default".
+        return "sqlite:///./var/restock.db" if v is None or (isinstance(v, str) and not v.strip()) else v
+
+    @field_validator("migration_database_url", mode="before")
+    @classmethod
+    def _blank_migration_url(cls, v: object) -> object:
+        return None if isinstance(v, str) and not v.strip() else v
 
     @property
     def cors_list(self) -> list[str]:

@@ -102,7 +102,7 @@ average is the honest forecast, the plan says so.
 | `test_forecast.py` | 13 | model recursions, grid search, model choice; Hypothesis properties (finite, non-negative, scale-invariant) |
 | `test_policy.py` | 17 | hand-checked safety stock, ROP, order-up-to, rounding; Hypothesis invariants |
 | `test_golden.py` | 3 | full plan on a fixed fixture against a golden file (1e-6), stable digest across runs |
-| `test_api.py` | 19 | auth and error shape, idempotency and cache, tenant isolation, uploads, retries and dead letter, lease re-delivery, rate limit, headers, CORS, OpenAPI drift, export formula guard |
+| `test_api.py` | 20 | auth and error shape, blank-env fallback, idempotency and cache, tenant isolation, uploads, retries and dead letter, lease re-delivery, rate limit, headers, CORS, OpenAPI drift, export formula guard |
 | `frontend` (vitest) | 9 | axis ticks, Indian number formats, chart point layout |
 
 CI runs ruff, `mypy --strict`, the backend suite on SQLite and the API suite again on Postgres 17. It also type-checks,

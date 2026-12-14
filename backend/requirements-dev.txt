@@ -1,0 +1,8 @@
+-r requirements.txt
+pytest==9.2.0
+hypothesis==6.173.3
+httpx2==2.18.1
+ruff==0.17.7
+mypy==2.4.1
+pandas-stubs==3.1.2.261202
+types-openpyxl==3.1.5.20261204

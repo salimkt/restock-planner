@@ -1,0 +1,12 @@
+# Runtime dependencies (pinned). No AI/ML or inference libraries by design.
+fastapi==0.168.0
+uvicorn[standard]==0.57.0
+pydantic==2.14.4
+pydantic-settings==2.16.4
+SQLAlchemy==2.1.10
+alembic==1.20.1
+psycopg[binary]==3.3.10
+numpy==2.5.5
+pandas==3.1.2
+openpyxl==3.1.5
+python-multipart==0.0.34

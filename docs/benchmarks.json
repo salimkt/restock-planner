@@ -1,0 +1,94 @@
+{
+  "engine_version": "0.1.0",
+  "machine": "Darwin arm64, Python 3.12.15",
+  "demo": {
+    "skus": 120,
+    "weeks": 156,
+    "register_rows": 41968,
+    "register_mb": 3.44,
+    "ingest_seconds": 0.45,
+    "plan_seconds": 0.11,
+    "generate_seconds": 0.36,
+    "backtest": {
+      "wape": 0.4205,
+      "naive_wape": 0.4504,
+      "improvement": 0.0663
+    },
+    "status_counts": {
+      "URGENT": 26,
+      "ORDER": 28,
+      "OK": 46,
+      "OVERSTOCK": 12,
+      "DEAD": 8,
+      "NO_DEMAND": 0
+    }
+  },
+  "scale": [
+    {
+      "skus": 1000,
+      "weeks": 156,
+      "plan_seconds_best": 0.65,
+      "ms_per_sku": 0.65,
+      "wape": 0.5259,
+      "naive_wape": 0.5887,
+      "improvement": 0.1067,
+      "models": {
+        "croston": 26,
+        "holt_damped": 57,
+        "hw_additive": 55,
+        "naive_mean": 490,
+        "sba": 113,
+        "seasonal_naive": 39,
+        "ses": 191,
+        "tsb": 29
+      }
+    },
+    {
+      "skus": 2500,
+      "weeks": 156,
+      "plan_seconds_best": 1.61,
+      "ms_per_sku": 0.65,
+      "wape": 0.5483,
+      "naive_wape": 0.6136,
+      "improvement": 0.1065,
+      "models": {
+        "croston": 61,
+        "holt_damped": 141,
+        "hw_additive": 152,
+        "naive_mean": 1229,
+        "sba": 259,
+        "seasonal_naive": 110,
+        "ses": 464,
+        "tsb": 84
+      }
+    },
+    {
+      "skus": 5000,
+      "weeks": 156,
+      "plan_seconds_best": 3.25,
+      "ms_per_sku": 0.65,
+      "wape": 0.5485,
+      "naive_wape": 0.6144,
+      "improvement": 0.1071,
+      "models": {
+        "croston": 117,
+        "holt_damped": 305,
+        "hw_additive": 314,
+        "naive_mean": 2418,
+        "sba": 536,
+        "seasonal_naive": 211,
+        "ses": 942,
+        "tsb": 157
+      }
+    }
+  ],
+  "api": {
+    "db": "sqlite (in-process TestClient, no network)",
+    "demo_upload_ms": 1128,
+    "plan_enqueue_ms": 6.5,
+    "plan_job_ms": 134,
+    "lines_p50_ms": 2.6,
+    "lines_p95_ms": 2.8
+  },
+  "peak_rss_mb": 224.9
+}

@@ -8,6 +8,7 @@ import json
 import logging
 import time
 import uuid
+from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
@@ -17,7 +18,7 @@ from sqlalchemy import delete, func, insert, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import jobs
+from . import demo_bundle, jobs
 from .auth import Principal, new_key
 from .config import Settings
 from .db import Database
@@ -134,6 +135,49 @@ def decode_payload(raw: bytes) -> SalesData:
     return SalesData(lines=lines, items=items, erp=doc["erp"], quality=doc["quality"])
 
 
+@dataclass(frozen=True)
+class PreparedDataset:
+    """A parsed upload, ready to store. Pure data, so the demo one can be built once and reused."""
+
+    sha256: str
+    erp: str
+    sku_count: int
+    rows_used: int
+    start_date: date
+    end_date: date
+    quality: dict[str, Any]
+    payload: bytes
+
+
+def dataset_sha(sales: bytes, items: bytes | None) -> str:
+    digest = hashlib.sha256()
+    digest.update(hashlib.sha256(sales).digest())
+    digest.update(hashlib.sha256(items or b"").digest())
+    return digest.hexdigest()
+
+
+def prepare_dataset(sales: bytes, sales_name: str, items: bytes | None, items_name: str) -> PreparedDataset:
+    try:
+        data = ingest.load(sales, sales_name, items, items_name)
+    except IngestError as exc:
+        raise ApiError(422, "invalid_file", str(exc)) from exc
+    lines = data.lines
+    return PreparedDataset(
+        sha256=dataset_sha(sales, items),
+        erp=data.erp,
+        sku_count=int(lines["sku"].nunique()),
+        rows_used=len(lines),
+        start_date=lines["date"].min().date(),
+        end_date=lines["date"].max().date(),
+        quality=data.quality,
+        payload=_encode_payload(data),
+    )
+
+
+def _existing_dataset(session: Session, workspace_id: uuid.UUID, sha: str) -> Dataset | None:
+    return session.scalar(select(Dataset).where(Dataset.workspace_id == workspace_id, Dataset.sha256 == sha))
+
+
 def create_dataset(
     session: Session,
     p: Principal,
@@ -150,39 +194,48 @@ def create_dataset(
     suggested_as_of: date | None = None,
 ) -> tuple[Dataset, bool]:
     """Ingest and store a dataset. Returns (dataset, created). Same bytes -> existing dataset."""
-    digest = hashlib.sha256()
-    digest.update(hashlib.sha256(sales).digest())
-    digest.update(hashlib.sha256(items or b"").digest())
-    sha = digest.hexdigest()
-    existing = session.scalar(select(Dataset).where(Dataset.workspace_id == p.workspace_id, Dataset.sha256 == sha))
+    existing = _existing_dataset(session, p.workspace_id, dataset_sha(sales, items))
     if existing is not None:
         return existing, False
-    try:
-        data = ingest.load(sales, sales_name, items, items_name)
-    except IngestError as exc:
-        raise ApiError(422, "invalid_file", str(exc)) from exc
-    lines = data.lines
+    prepared = prepare_dataset(sales, sales_name, items, items_name)
+    return store_dataset(session, p, settings, prepared, name, source, request_id, ip, suggested_as_of)
+
+
+def store_dataset(
+    session: Session,
+    p: Principal,
+    settings: Settings,
+    prepared: PreparedDataset,
+    name: str,
+    source: str,
+    request_id: str | None,
+    ip: str | None,
+    suggested_as_of: date | None = None,
+) -> tuple[Dataset, bool]:
+    existing = _existing_dataset(session, p.workspace_id, prepared.sha256)
+    if existing is not None:
+        return existing, False
     ds = Dataset(
         workspace_id=p.workspace_id,
         name=name[:200],
         source=source,
-        erp=data.erp,
-        sha256=sha,
+        erp=prepared.erp,
+        sha256=prepared.sha256,
         engine_version=ENGINE_VERSION,
-        sku_count=int(lines["sku"].nunique()),
-        rows_used=len(lines),
-        start_date=lines["date"].min().date(),
-        end_date=lines["date"].max().date(),
+        sku_count=prepared.sku_count,
+        rows_used=prepared.rows_used,
+        start_date=prepared.start_date,
+        end_date=prepared.end_date,
         suggested_as_of=suggested_as_of,
-        quality=data.quality,
-        payload=_encode_payload(data),
+        quality=prepared.quality,
+        payload=prepared.payload,
     )
     session.add(ds)
     try:
         session.flush()
     except IntegrityError:  # concurrent upload of the same bytes
         session.rollback()
-        again = session.scalar(select(Dataset).where(Dataset.workspace_id == p.workspace_id, Dataset.sha256 == sha))
+        again = _existing_dataset(session, p.workspace_id, prepared.sha256)
         if again is None:
             raise
         return again, False
@@ -201,24 +254,21 @@ def create_dataset(
     return ds, True
 
 
+DEMO_NAME = "Demo distributor (synthetic, 120 SKUs, 3 years)"
+
+
+def build_demo() -> tuple[PreparedDataset, date]:
+    """Generate and ingest the synthetic demo. Deterministic: same bytes and payload on every call."""
+    demo = synthetic.generate()
+    prepared = prepare_dataset(demo.sales_csv, "demo_sales_register.csv", demo.items_csv, "demo_item_master.csv")
+    return prepared, demo.as_of
+
+
 def create_demo_dataset(
     session: Session, p: Principal, settings: Settings, request_id: str | None, ip: str | None
 ) -> tuple[Dataset, bool]:
-    demo = synthetic.generate()
-    return create_dataset(
-        session,
-        p,
-        settings,
-        name="Demo distributor (synthetic, 120 SKUs, 3 years)",
-        source="demo",
-        sales=demo.sales_csv,
-        sales_name="demo_sales_register.csv",
-        items=demo.items_csv,
-        items_name="demo_item_master.csv",
-        request_id=request_id,
-        ip=ip,
-        suggested_as_of=demo.as_of,
-    )
+    prepared, as_of = demo_bundle.get()
+    return store_dataset(session, p, settings, prepared, DEMO_NAME, "demo", request_id, ip, as_of)
 
 
 def _retain_datasets(session: Session, workspace_id: uuid.UUID, keep: int) -> None:

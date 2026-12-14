@@ -16,7 +16,8 @@ RUN pip install -r requirements.txt
 COPY alembic.ini ./
 COPY migrations ./migrations
 COPY app ./app
-RUN mkdir -p /app/var && chown app:app /app/var
+# Parse the synthetic demo once at build time so a demo request only inserts a row.
+RUN python -m app.demo_bundle && chown -R app:app /app/var
 
 USER app
 EXPOSE 8000

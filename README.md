@@ -69,6 +69,8 @@ flowchart LR
 - **Idempotent and cached.** `POST /api/plans` takes an `Idempotency-Key`. Results are cached by
   `sha256(dataset + settings + engine version)`, and uploads are deduplicated by content hash.
 - **Pure engine.** `app/engine` has no I/O, no clock and no randomness, so it is covered by golden-file tests.
+- **Demo built once.** The synthetic demo is parsed at build time (`python -m app.demo_bundle`), so a demo request only
+  inserts a row. On a 0.1-CPU container this takes 0.05–0.5 s instead of 12–14 s.
 - **Tenancy and security.** Workspace API keys (`rp_<prefix>_<secret>`) are stored only as SHA-256 hashes and compared in
   constant time. Every query is scoped by workspace. Row-level security is on for every table with no policies, so
   Supabase's public roles read nothing. Other protections: a CORS allow-list, security headers, per-IP rate limits, upload
@@ -91,6 +93,9 @@ Run `python -m bench.bench` in `backend/` to reproduce; raw output is in [docs/b
 API through the full stack (in-process, SQLite): demo upload and parse 1.13 s, plan enqueue 6.5 ms, plan job 134 ms,
 plan lines p50 2.6 ms and p95 2.8 ms. Peak memory for 5,000 SKUs is 225 MB.
 
+On the live free Render instance (a fraction of one shared CPU) the demo plan job takes about 1.7–2.0 s and a page of
+plan lines about 0.24 s from India. The plan hash there matches the local macOS run exactly.
+
 The 8-week mean wins the holdout for about half the items. That is reported per line rather than hidden: when a simple
 average is the honest forecast, the plan says so.
 
@@ -102,7 +107,7 @@ average is the honest forecast, the plan says so.
 | `test_forecast.py` | 13 | model recursions, grid search, model choice; Hypothesis properties (finite, non-negative, scale-invariant) |
 | `test_policy.py` | 17 | hand-checked safety stock, ROP, order-up-to, rounding; Hypothesis invariants |
 | `test_golden.py` | 3 | full plan on a fixed fixture against a golden file (1e-6), stable digest across runs |
-| `test_api.py` | 20 | auth and error shape, blank-env fallback, idempotency and cache, tenant isolation, uploads, retries and dead letter, lease re-delivery, rate limit, headers, CORS, OpenAPI drift, export formula guard |
+| `test_api.py` + `test_demo_bundle.py` | 20 + 2 | auth and error shape, blank-env fallback, demo bundle round trip and staleness, idempotency and cache, tenant isolation, uploads, retries and dead letter, lease re-delivery, rate limit, headers, CORS, OpenAPI drift, export formula guard |
 | `frontend` (vitest) | 9 | axis ticks, Indian number formats, chart point layout |
 
 CI runs ruff, `mypy --strict`, the backend suite on SQLite and the API suite again on Postgres 17. It also type-checks,

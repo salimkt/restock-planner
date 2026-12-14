@@ -519,6 +519,11 @@ Measured with `python -m bench.bench` on macOS arm64 (Apple M-series), Python 3.
 | 2,500 | 1.61 s | 0.65 ms | 0.548 | 0.614 | 10.7% |
 | 5,000 | 3.25 s | 0.65 ms | 0.549 | 0.614 | 10.7% |
 
+Live on the Render free instance: plan job 1.7–2.0 s for the demo, plan lines about 0.24 s round trip from India,
+and the same plan SHA-256 as the local run. The demo dataset is parsed once at build time (`python -m app.demo_bundle`,
+invalidated by a digest of the code that shapes it), which cut a demo request on a 0.1-CPU container from 12–14 s
+to 0.05–0.5 s.
+
 API (in-process, SQLite): demo upload and parse 1.13 s, plan enqueue 6.5 ms, plan job 134 ms, plan lines
 p50 2.6 ms and p95 2.8 ms. Peak RSS for the 5,000-SKU run is 225 MB, inside a 512 MB free instance.
 The 8-week mean wins the holdout for about half the SKUs; the model choice is reported per line, so a planner can

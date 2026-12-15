@@ -58,7 +58,7 @@ flowchart LR
     W[In-process worker<br/>FOR UPDATE SKIP LOCKED]
     E[Pure engine<br/>ingest → classify →<br/>forecast → policy]
   end
-  R -- enqueue --> DB[(Postgres<br/>Supabase, RLS on)]
+  R -- enqueue --> DB[(Managed Postgres<br/>Aiven today, RLS on)]
   W -- claim with lease --> DB
   W --> E
 ```
@@ -72,9 +72,11 @@ flowchart LR
 - **Demo built once.** The synthetic demo is parsed at build time (`python -m app.demo_bundle`), so a demo request only
   inserts a row. On a 0.1-CPU container this takes 0.05–0.5 s instead of 12–14 s.
 - **Tenancy and security.** Workspace API keys (`rp_<prefix>_<secret>`) are stored only as SHA-256 hashes and compared in
-  constant time. Every query is scoped by workspace. Row-level security is on for every table with no policies, so
-  Supabase's public roles read nothing. Other protections: a CORS allow-list, security headers, per-IP rate limits, upload
-  size and row limits, a CSV/Excel formula-injection guard on exports, and an audit log of every state change.
+  constant time. Every query is scoped by workspace. Row-level security is on for every table with no policies, as
+  defence in depth: the API connects as the table owner, and if the database were ever exposed through a REST layer
+  (such as Supabase's public roles), those roles would read nothing. Other protections: a CORS allow-list, security
+  headers, per-IP rate limits, upload size and row limits, a CSV/Excel formula-injection guard on exports, and an audit
+  log of every state change.
 - **Operations.** Alembic migrations run at start-up under a Postgres advisory lock. The API serves `/api/health` (DB and
   worker heartbeat) and `/api/metrics` in Prometheus text format, and writes JSON logs with request ids.
 
@@ -93,8 +95,10 @@ Run `python -m bench.bench` in `backend/` to reproduce; raw output is in [docs/b
 API through the full stack (in-process, SQLite): demo upload and parse 1.13 s, plan enqueue 6.5 ms, plan job 134 ms,
 plan lines p50 2.6 ms and p95 2.8 ms. Peak memory for 5,000 SKUs is 225 MB.
 
-On the live free Render instance (a fraction of one shared CPU) the demo plan job takes about 1.7–2.0 s and a page of
-plan lines about 0.24 s from India. The plan hash there matches the local macOS run exactly.
+On the live free Render instance (a fraction of one shared CPU) with the managed Postgres, the demo plan job takes
+about 1.4–2.0 s. From India, a 50-line page of plan lines takes about 0.54 s and a demo request about 0.59 s, against
+0.25 s for a request that skips the database, so database round trips add roughly 0.2–0.3 s per request (on SQLite the
+same page took about 0.24 s). The plan hash there matches the local macOS run exactly, and data survives restarts.
 
 The 8-week mean wins the holdout for about half the items. That is reported per line rather than hidden: when a simple
 average is the honest forecast, the plan says so.
@@ -146,9 +150,14 @@ The full contract is in [docs/openapi.json](docs/openapi.json) and at `/docs` on
 ## Deploy
 
 - **API:** create a Render Blueprint from `render.yaml` (free web service, `rootDir: backend`). In the Render dashboard set
-  `DATABASE_URL` to the Supabase **transaction pooler** string (port 6543). Optionally set `MIGRATION_DATABASE_URL` to the
-  **session pooler** string (port 5432); Supabase's direct host is IPv6-only on the free plan. Never commit either value.
-- **Database:** a Supabase free project. The first start runs the migration and enables RLS on all tables.
+  `DATABASE_URL` to the database's connection string (`postgres://` or `postgresql://`, with `sslmode` in the query
+  string if the provider requires it). Never commit it.
+- **Database:** any managed Postgres. Production uses an Aiven Postgres service today; the first start ran the migration,
+  which enables RLS on all tables. On Aiven's free plan (about 20 connections, no pooler) keep `DB_POOL_SIZE` at 3: an
+  instance opens at most twice that, and a deploy briefly runs two instances. Aiven may power off a free service that
+  has been idle; `/api/health` then reports `"db":"error"` until it is powered on again in the Aiven console.
+- **Supabase instead:** set `DATABASE_URL` to the **transaction pooler** string (port 6543) and `MIGRATION_DATABASE_URL`
+  to the **session pooler** string (port 5432); Supabase's direct host is IPv6-only on the free plan.
 - **UI:** GitHub Pages from `.github/workflows/pages.yml`. Set the repository variable `VITE_API_URL` if the API URL differs
   from the default.
 - **Anywhere else:** `docker build -t restock-planner-api backend` produces one image. Without `DATABASE_URL` it uses SQLite.

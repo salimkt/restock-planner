@@ -92,7 +92,7 @@ flowchart LR
     W[In-process worker<br/>claims jobs with<br/>FOR UPDATE SKIP LOCKED]
     E[Deterministic engine<br/>ingest → classify →<br/>forecast → policy]
   end
-  DB[(Postgres<br/>Supabase, RLS on)]
+  DB[(Managed Postgres<br/>Aiven today, RLS on)]
   UI -- HTTPS + X-API-Key --> MW --> R
   R -- enqueue job --> DB
   W -- claim with lease / finish --> DB
@@ -405,9 +405,10 @@ Every response carries `X-Request-ID`.
 - **API keys** look like `rp_<prefix>_<secret>`: an 8-character public prefix and a 32-byte random secret
   (`secrets.token_urlsafe`). Only `sha256(secret)` is stored. Lookup is by prefix, comparison with
   `hmac.compare_digest`. Keys are shown once at creation. High-entropy random secrets do not need a slow hash.
-- **Row-level security.** All tables have RLS enabled with no policies, so Supabase's `anon` and
-  `authenticated` roles (PostgREST) can read nothing. The API connects as the table owner over the pooled
-  connection string and enforces tenancy in code. The frontend never receives a database key.
+- **Row-level security.** The first migration enables RLS on every table, with no policies. The API connects as
+  the table owner, which RLS does not restrict, and enforces tenancy in code; RLS is defence in depth, so if the
+  database were ever exposed through a REST layer (for example Supabase's PostgREST `anon` and `authenticated`
+  roles), those roles would read nothing. The frontend never receives a database key.
 - **Later:** Supabase Auth or OIDC for named users, roles per workspace, key rotation and scopes.
 
 ---
@@ -423,13 +424,13 @@ Every response carries `X-Request-ID`.
 | Partial writes | plan lines and run status are written in one transaction; retries delete partial lines first |
 | Poison input | after `max_attempts` the job is `dead` and the plan run `failed` with the error message |
 | Instance sleeps (free tier) | jobs wait in Postgres; the worker resumes them on the next start |
-| Pooler limits (Supabase transaction mode) | psycopg prepared statements disabled; short transactions; pool size 5 |
+| Connection limits (Aiven free: about 20, no pooler) | `DB_POOL_SIZE=3` in production, so at most 6 connections per instance (pool plus overflow); prepared statements disabled so a transaction pooler also works |
 
 ### Failure modes and trade-offs
 
 | Failure | Effect | Mitigation |
 |---|---|---|
-| Postgres down | API returns 503 on DB calls; health reports `db: error` | Supabase managed; retry with backoff in client |
+| Postgres down or powered off | API returns 503 on DB calls; health reports `db: error` | managed Postgres; an idle Aiven free service is powered on again from its console; retry with backoff in client |
 | Free-tier cold start | First request 30–60 s | UI shows a "waking the API" state; paid tier removes it |
 | Very large upload | Memory spike | hard limits (10 MB, 300k rows); streaming parse is a later step |
 | Bad master data (lead time 0, pack 0) | Wrong quantities | validation clamps (pack ≥ 1, L ≥ 1 day) and flags in the quality report |
@@ -472,8 +473,8 @@ less accurate on rich data than gradient-boosted models; that trade is the produ
 
 | Stage | Tenants | Setup | Monthly cost |
 |---|---|---|---|
-| Demo | any | Render free web + Supabase free | $0 (cold starts; Supabase pauses idle free projects) |
-| Launch | up to ~200 | Render Starter ($7) + Supabase Pro ($25) | about $32 → about $0.16 per tenant (estimate) |
+| Demo | any | Render free web + Aiven free Postgres (Supabase free also works) | $0 (cold starts; free databases power off or pause when idle) |
+| Launch | up to ~200 | Render Starter ($7) + a paid managed Postgres (Aiven Developer from about $5, or Supabase Pro $25) | about $12–32 → under $0.16 per tenant (estimate) |
 | Growth | ~200–2,000 | separate worker process(es), 2 API instances, Postgres read replica for exports | about $100–250 (estimate) |
 | Self-hosted | 1 per box | single Docker image + bundled Postgres or SQLite | customer pays the box |
 
@@ -495,15 +496,26 @@ customers.
 |---|---|---|
 | SPA | GitHub Pages | Built by `.github/workflows/pages.yml`; `VITE_API_URL` points at the API. |
 | API + worker | Render free web service | `render.yaml` Blueprint, `rootDir: backend`, health check `/api/health`. |
-| Postgres | Supabase free project | RLS enabled on every table, no policies, so the `anon` and `authenticated` roles read nothing. |
+| Postgres | Managed Postgres: an Aiven service today (Supabase also works) | The first migration enables RLS on every table, with no policies. |
 
 Connection strings are set only in the Render dashboard, never in git:
 
-- `DATABASE_URL`: the Supavisor **transaction** pooler (port 6543). psycopg runs with `prepare_threshold=None`
-  because transaction pooling cannot keep server-side prepared statements.
-- `MIGRATION_DATABASE_URL` (optional): a **session** connection for Alembic. Supabase's direct host is IPv6-only
-  on the free plan, so from an IPv4-only host use the session pooler (pooler host, port 5432). Alembic runs in one
-  transaction under `pg_advisory_xact_lock`, so it also works through the transaction pooler when this is unset.
+- `DATABASE_URL`: the provider's connection string. `postgres://` and `postgresql://` are both accepted, and
+  `sslmode` is read from the query string. psycopg runs with `prepare_threshold=None`, so the same build also works
+  behind a transaction pooler, which cannot keep server-side prepared statements.
+- `MIGRATION_DATABASE_URL` (optional): a **session** connection for Alembic. When unset, as in production today,
+  migrations use `DATABASE_URL`. Alembic runs in one transaction under `pg_advisory_xact_lock`, so it also works
+  through a transaction pooler.
+
+**Aiven free plan (production today).** About 20 connections, of which Aiven reserves up to six, and no PgBouncer.
+Each API instance opens at most 2 × `DB_POOL_SIZE` connections (pool plus overflow): 6 with `DB_POOL_SIZE=3`, or 12
+while a deploy or restart briefly runs two instances. The worker polls the jobs table every second while the instance
+is awake, but a free Render instance sleeps after 15 idle minutes, and Aiven may power off a free service with no
+ongoing activity (it sends a notice first). `/api/health` then reports `"db":"error"` until the service is powered
+on again in the Aiven console.
+
+**Supabase (alternative).** Use the Supavisor **transaction** pooler (port 6543) for `DATABASE_URL` and the
+**session** pooler (port 5432) for `MIGRATION_DATABASE_URL`: the direct host is IPv6-only on the free plan.
 
 ---
 
@@ -519,8 +531,11 @@ Measured with `python -m bench.bench` on macOS arm64 (Apple M-series), Python 3.
 | 2,500 | 1.61 s | 0.65 ms | 0.548 | 0.614 | 10.7% |
 | 5,000 | 3.25 s | 0.65 ms | 0.549 | 0.614 | 10.7% |
 
-Live on the Render free instance: plan job 1.7–2.0 s for the demo, plan lines about 0.24 s round trip from India,
-and the same plan SHA-256 as the local run. The demo dataset is parsed once at build time (`python -m app.demo_bundle`,
+Live on the Render free instance with the managed Postgres (measured 15 Dec 2026): plan job 1.4–2.0 s for the demo,
+and the same plan SHA-256 as the local run. Round trips from India: a 50-line page of plan lines about 0.54 s and a
+demo request about 0.59 s (medians of 7), against 0.25 s for a request that skips the database, so database round
+trips add roughly 0.2–0.3 s per request; on SQLite in the container the same page took about 0.24 s. A restarted
+instance serves the same workspaces, datasets and plans. The demo dataset is parsed once at build time (`python -m app.demo_bundle`,
 invalidated by a digest of the code that shapes it), which cut a demo request on a 0.1-CPU container from 12–14 s
 to 0.05–0.5 s.
 
